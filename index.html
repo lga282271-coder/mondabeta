@@ -356,6 +356,7 @@
       document.getElementById('stat-gold').textContent = employees.filter(e => e.honor === 'gold').length;
       document.getElementById('stat-no-absent').textContent = employees.filter(e => e.honor === 'gold' || e.honor === 'no-absent').length;
       document.getElementById('stat-no-late').textContent = employees.filter(e => e.honor === 'gold' || e.honor === 'no-late').length;
+      if (!sharedMode) refreshShareUrl();
     }
     function saveEmpToStorage() { localStorage.setItem('mondabeta_employees', JSON.stringify(employees)); }
     function openAddEmpModal() {
@@ -453,48 +454,82 @@
       if (rewards.length === 0) return;
       if (confirm('هل تريدين مسح كل المكافآت؟ لا يمكن التراجع.')) { rewards = []; saveRewardsToStorage(); renderRewards(); }
     }
-    function encodeShareData(list) {
-      const bytes = new TextEncoder().encode(JSON.stringify(list));
+    function toBase64Url(bytes) {
       let bin = '';
       bytes.forEach(b => { bin += String.fromCharCode(b); });
       return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
-    function decodeShareData(value) {
-      const b64 = value.replace(/-/g, '+').replace(/_/g, '/');
-      const bin = atob(b64);
-      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-      return JSON.parse(new TextDecoder().decode(bytes));
+    function fromBase64Url(value) {
+      const bin = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(bin, c => c.charCodeAt(0));
     }
-    function buildShareUrl() {
-      return location.origin + location.pathname + '?data=' + encodeShareData(employees);
+    function packRows(list) {
+      return list.map(e => [e.name, e.dept || '', e.honor, e.note || ''].join('~')).join('\n');
+    }
+    function unpackRows(text) {
+      return text.split('\n').filter(Boolean).map(line => {
+        const parts = line.split('~');
+        return { name: parts[0], dept: parts[1] || '', honor: parts[2], note: parts[3] || '' };
+      });
+    }
+    async function encodeShareData(list) {
+      const bytes = new TextEncoder().encode(packRows(list));
+      if (typeof CompressionStream !== 'undefined') {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        return '1' + toBase64Url(new Uint8Array(await new Response(stream).arrayBuffer()));
+      }
+      return '0' + toBase64Url(bytes);
+    }
+    async function decodeShareData(value) {
+      const bytes = fromBase64Url(value.slice(1));
+      if (value[0] === '1') {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return unpackRows(new TextDecoder().decode(new Uint8Array(await new Response(stream).arrayBuffer())));
+      }
+      return unpackRows(new TextDecoder().decode(bytes));
+    }
+    function decodeLegacyData(value) {
+      return JSON.parse(new TextDecoder().decode(fromBase64Url(value)));
+    }
+    let shareUrl = '';
+    async function refreshShareUrl() {
+      try { shareUrl = location.origin + location.pathname + '?d=' + await encodeShareData(employees); }
+      catch (e) { shareUrl = ''; }
     }
     function shareWhatsapp() {
       if (employees.length === 0) { alert('أضيفي أسماء الموظفات أولاً ثم أرسلي الرابط'); return; }
-      const text = '🌟 قائمة المتميزات هذا الشهر:\n' + buildShareUrl();
+      if (!shareUrl) { refreshShareUrl(); alert('جارٍ تجهيز الرابط، أعيدي الضغط بعد لحظة'); return; }
+      const text = '🌟 قائمة المتميزات هذا الشهر:\n' + shareUrl;
       window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
     }
     function shareLink() {
       if (employees.length === 0) { alert('أضيفي أسماء الموظفات أولاً ثم انسخي الرابط'); return; }
-      const url = buildShareUrl();
+      if (!shareUrl) { refreshShareUrl(); alert('جارٍ تجهيز الرابط، أعيدي الضغط بعد لحظة'); return; }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(
+        navigator.clipboard.writeText(shareUrl).then(
           () => alert('تم نسخ الرابط ✅\nأرسليه للموظفات وستظهر لهن الأسماء.'),
-          () => prompt('انسخي الرابط وأرسليه للموظفات:', url)
+          () => prompt('انسخي الرابط وأرسليه للموظفات:', shareUrl)
         );
       } else {
-        prompt('انسخي الرابط وأرسليه للموظفات:', url);
+        prompt('انسخي الرابط وأرسليه للموظفات:', shareUrl);
       }
     }
-    const sharedParam = new URLSearchParams(location.search).get('data');
+    const params = new URLSearchParams(location.search);
+    const sharedParam = params.get('d') || params.get('data');
     const sharedMode = !!sharedParam;
-    if (sharedMode) {
-      try { employees = decodeShareData(sharedParam); } catch (e) { employees = []; }
+    async function loadSharedData() {
+      if (!sharedMode) return;
+      try {
+        employees = params.get('d') ? await decodeShareData(sharedParam) : decodeLegacyData(sharedParam);
+      } catch (e) { employees = []; }
       document.body.classList.add('shared-mode');
     }
     document.getElementById('empModal').addEventListener('click', function(e) { if (e.target === this) closeEmpModal(); });
     document.getElementById('rewardModal').addEventListener('click', function(e) { if (e.target === this) closeRewardModal(); });
-    renderLeaders();
-    renderRewards();
+    loadSharedData().then(() => {
+      renderLeaders();
+      renderRewards();
+    });
   </script>
 </body>
 </html>
