@@ -492,26 +492,46 @@
       return JSON.parse(new TextDecoder().decode(fromBase64Url(value)));
     }
     let shareUrl = '';
+    let shortCache = { long: '', short: '' };
     async function refreshShareUrl() {
       try { shareUrl = location.origin + location.pathname + '?d=' + await encodeShareData(employees); }
       catch (e) { shareUrl = ''; }
     }
+    async function shortShareUrl(longUrl) {
+      if (shortCache.long === longUrl && shortCache.short) return shortCache.short;
+      try {
+        const res = await fetch('https://da.gd/shorten?url=' + encodeURIComponent(longUrl));
+        const text = (await res.text()).trim();
+        if (res.ok && /^https:\/\/da\.gd\/\S+$/.test(text)) {
+          shortCache = { long: longUrl, short: text };
+          return text;
+        }
+      } catch (e) {}
+      return '';
+    }
     function shareWhatsapp() {
       if (employees.length === 0) { alert('أضيفي أسماء الموظفات أولاً ثم أرسلي الرابط'); return; }
       if (!shareUrl) { refreshShareUrl(); alert('جارٍ تجهيز الرابط، أعيدي الضغط بعد لحظة'); return; }
-      const text = '🌟 قائمة المتميزات هذا الشهر:\n' + shareUrl;
-      window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+      const win = window.open('', '_blank');
+      const longUrl = shareUrl;
+      shortShareUrl(longUrl).then(short => {
+        const text = '🌟 قائمة المتميزات هذا الشهر:\n' + (short || longUrl);
+        const target = 'https://wa.me/?text=' + encodeURIComponent(text);
+        if (win) win.location.href = target;
+        else location.href = target;
+      });
     }
-    function shareLink() {
+    async function shareLink() {
       if (employees.length === 0) { alert('أضيفي أسماء الموظفات أولاً ثم انسخي الرابط'); return; }
       if (!shareUrl) { refreshShareUrl(); alert('جارٍ تجهيز الرابط، أعيدي الضغط بعد لحظة'); return; }
+      const url = (await shortShareUrl(shareUrl)) || shareUrl;
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(shareUrl).then(
+        navigator.clipboard.writeText(url).then(
           () => alert('تم نسخ الرابط ✅\nأرسليه للموظفات وستظهر لهن الأسماء.'),
-          () => prompt('انسخي الرابط وأرسليه للموظفات:', shareUrl)
+          () => prompt('انسخي الرابط وأرسليه للموظفات:', url)
         );
       } else {
-        prompt('انسخي الرابط وأرسليه للموظفات:', shareUrl);
+        prompt('انسخي الرابط وأرسليه للموظفات:', url);
       }
     }
     const params = new URLSearchParams(location.search);
