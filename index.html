@@ -140,6 +140,10 @@
     .btn-edit:hover { background: #ddd6fe; }
     .btn-delete { background: #fee2e2; color: #dc2626; }
     .btn-delete:hover { background: #fecaca; }
+    body.shared-mode .admin-bar { display: none; }
+    body.shared-mode .admin-hint { display: none; }
+    .share-note { display: none; }
+    body.shared-mode .share-note { display: block; text-align: center; color: var(--text-light); font-size: 0.95rem; margin-bottom: 1.5rem; }
     .empty-state { text-align: center; padding: 3rem; color: var(--text-light); grid-column: 1 / -1; }
     .empty-state p { margin-bottom: 1.5rem; font-size: 1.1rem; }
     .modal-overlay {
@@ -239,14 +243,16 @@
   </section>
   <section class="leaderboard" id="leaders">
     <div class="container">
-      <div class="section-title"><h2>⭐ المتميزات هذا الشهر</h2><p>أضيفي أسماء الموظفات واختاري نوع التكريم لكل واحدة</p></div>
+      <div class="section-title"><h2>⭐ المتميزات هذا الشهر</h2><p class="admin-hint">أضيفي أسماء الموظفات واختاري نوع التكريم لكل واحدة</p></div>
       <div class="admin-bar">
         <h3>📋 إدارة قائمة المتميزات</h3>
         <div class="admin-actions">
           <button class="btn btn-sm" onclick="openAddEmpModal()">+ إضافة موظفة</button>
+          <button class="btn btn-sm btn-secondary" onclick="shareLink()">🔗 نسخ رابط المشاركة</button>
           <button class="btn btn-sm btn-secondary" onclick="clearAllEmp()">مسح الكل</button>
         </div>
       </div>
+      <p class="share-note">🌟 قائمة المتميزات المعتمدة لهذا الشهر</p>
       <div class="leaders" id="leadersList"></div>
     </div>
   </section>
@@ -313,7 +319,7 @@
     function renderLeaders() {
       const container = document.getElementById('leadersList');
       if (employees.length === 0) {
-        container.innerHTML = '<div class="empty-state"><p>لا توجد موظفات مضافة بعد</p><button class="btn" onclick="openAddEmpModal()">+ أضيفي أول موظفة</button></div>';
+        container.innerHTML = '<div class="empty-state"><p>لا توجد موظفات مضافة بعد</p>' + (sharedMode ? '' : '<button class="btn" onclick="openAddEmpModal()">+ أضيفي أول موظفة</button>') + '</div>';
         updateStats();
         return;
       }
@@ -337,7 +343,7 @@
         return `<div class="leader-card ${isGold ? 'gold' : ''}">
           <div class="leader-header"><div class="rank ${rankClass}">${idx + 1}</div><div class="leader-info"><div class="leader-name">${emp.name}</div><div class="leader-dept">${emp.dept || '—'}</div></div></div>
           <div class="badges">${badges}</div><div class="stars">${stars}</div>
-          <div class="card-actions"><button class="btn-edit" onclick="editEmployee(${realIndex})">تعديل</button><button class="btn-delete" onclick="deleteEmployee(${realIndex})">حذف</button></div>
+          ${sharedMode ? '' : `<div class="card-actions"><button class="btn-edit" onclick="editEmployee(${realIndex})">تعديل</button><button class="btn-delete" onclick="deleteEmployee(${realIndex})">حذف</button></div>`}
         </div>`;
       }).join('');
       updateStats();
@@ -443,6 +449,36 @@
     function clearAllRewards() {
       if (rewards.length === 0) return;
       if (confirm('هل تريدين مسح كل المكافآت؟ لا يمكن التراجع.')) { rewards = []; saveRewardsToStorage(); renderRewards(); }
+    }
+    function encodeShareData(list) {
+      const bytes = new TextEncoder().encode(JSON.stringify(list));
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function decodeShareData(value) {
+      const b64 = value.replace(/-/g, '+').replace(/_/g, '/');
+      const bin = atob(b64);
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    function shareLink() {
+      if (employees.length === 0) { alert('أضيفي أسماء الموظفات أولاً ثم انسخي الرابط'); return; }
+      const url = location.origin + location.pathname + '?data=' + encodeShareData(employees);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(
+          () => alert('تم نسخ الرابط ✅\nأرسليه للموظفات وستظهر لهن الأسماء.'),
+          () => prompt('انسخي الرابط وأرسليه للموظفات:', url)
+        );
+      } else {
+        prompt('انسخي الرابط وأرسليه للموظفات:', url);
+      }
+    }
+    const sharedParam = new URLSearchParams(location.search).get('data');
+    const sharedMode = !!sharedParam;
+    if (sharedMode) {
+      try { employees = decodeShareData(sharedParam); } catch (e) { employees = []; }
+      document.body.classList.add('shared-mode');
     }
     document.getElementById('empModal').addEventListener('click', function(e) { if (e.target === this) closeEmpModal(); });
     document.getElementById('rewardModal').addEventListener('click', function(e) { if (e.target === this) closeRewardModal(); });
